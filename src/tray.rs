@@ -1,10 +1,10 @@
 use crate::{
     app, desktop_host, fence, save_prefs,
     surface::{lower_fence, wide},
-    FRAME_CLASS,
+    updater, FRAME_CLASS,
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
@@ -12,17 +12,22 @@ use windows_sys::Win32::{
     Graphics::Gdi::*,
     System::{LibraryLoader::GetModuleHandleW, Registry::*},
     UI::{
-        Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW},
+        Shell::{
+            Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
+            NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+        },
         WindowsAndMessaging::*,
     },
 };
 
 const CALLBACK: u32 = WM_APP + 40;
+const NIN_BALLOONUSERCLICK: u32 = 0x0405;
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "DesktopFrames";
 
 thread_local! {
     static TASKBAR_MSG: Cell<u32> = const { Cell::new(0) };
+    static PENDING_UPDATE: RefCell<Option<updater::ReleaseInfo>> = const { RefCell::new(None) };
 }
 
 pub unsafe fn startup_enabled() -> bool {
@@ -78,10 +83,32 @@ unsafe fn set_tray_icon(hwnd: HWND, add: bool) {
     } else {
         LoadIconW(null_mut(), IDI_APPLICATION)
     };
-    let tip = wide("RustShelf 桌面收纳格");
+    let tip = wide(&format!("RustShelf v{}", updater::APP_VERSION));
     let n = tip.len().min(data.szTip.len());
     data.szTip[..n].copy_from_slice(&tip[..n]);
     Shell_NotifyIconW(if add { NIM_ADD } else { NIM_DELETE }, &data);
+}
+
+unsafe fn show_update_balloon(hwnd: HWND, info: &updater::ReleaseInfo) {
+    let mut data: NOTIFYICONDATAW = std::mem::zeroed();
+    data.cbSize = std::mem::size_of_val(&data) as u32;
+    data.hWnd = hwnd;
+    data.uID = 1;
+    data.uFlags = NIF_INFO;
+    data.dwInfoFlags = NIIF_INFO;
+    let title = wide(&format!("RustShelf 发现新版本 {}", info.tag));
+    let n1 = title.len().min(data.szInfoTitle.len());
+    data.szInfoTitle[..n1].copy_from_slice(&title[..n1]);
+    let msg = wide("点击此处或在托盘菜单中查看更新内容并一键升级。");
+    let n2 = msg.len().min(data.szInfo.len());
+    data.szInfo[..n2].copy_from_slice(&msg[..n2]);
+    Shell_NotifyIconW(NIM_MODIFY, &data);
+}
+
+unsafe fn prompt_and_upgrade(hwnd: HWND, info: &updater::ReleaseInfo) {
+    if updater::show_update_dialog(hwnd, info) {
+        updater::download_and_apply(hwnd, info);
+    }
 }
 
 pub unsafe fn init() {
@@ -120,6 +147,7 @@ pub unsafe fn init() {
         SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
         set_tray_icon(hwnd, true);
         SetTimer(hwnd, 1, 4000, None);
+        SetTimer(hwnd, 2, 5000, None); // one-shot startup update check
     }
 }
 
@@ -266,6 +294,24 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         wide("开机自动启动").as_ptr(),
     );
     AppendMenuW(m, MF_SEPARATOR, 0, null());
+    let pending = PENDING_UPDATE.with(|p| p.borrow().clone());
+    if let Some(ref info) = pending {
+        AppendMenuW(
+            m,
+            MF_STRING,
+            40,
+            wide(&format!("发现新版本 {}（查看更新…）", info.tag)).as_ptr(),
+        );
+    } else {
+        AppendMenuW(m, MF_STRING, 41, wide("检查更新…").as_ptr());
+    }
+    AppendMenuW(
+        m,
+        MF_STRING | MF_GRAYED,
+        0,
+        wide(&format!("当前版本 v{}", updater::APP_VERSION)).as_ptr(),
+    );
+    AppendMenuW(m, MF_SEPARATOR, 0, null());
     AppendMenuW(m, MF_STRING, 99, wide("退出").as_ptr());
 
     let mut pt: POINT = std::mem::zeroed();
@@ -313,6 +359,14 @@ unsafe fn show_tray_menu(hwnd: HWND) {
             let next = !startup_enabled();
             set_startup(next);
         }
+        40 => {
+            if let Some(info) = PENDING_UPDATE.with(|p| p.borrow().clone()) {
+                prompt_and_upgrade(hwnd, &info);
+            }
+        }
+        41 => {
+            updater::check_async(hwnd as usize, true);
+        }
         99 => {
             crate::save_all();
             PostQuitMessage(0);
@@ -331,9 +385,51 @@ unsafe extern "system" fn controller_proc(
         recover_desktop_host();
         return 0;
     }
+    if msg == WM_TIMER && w == 2 {
+        KillTimer(hwnd, 2);
+        updater::check_async(hwnd as usize, false);
+        return 0;
+    }
+    if msg == updater::WM_UPDATE_RESULT && l != 0 {
+        let manual = w != 0;
+        let outcome = *Box::from_raw(l as *mut updater::CheckOutcome);
+        match outcome {
+            updater::CheckOutcome::Available(info) => {
+                PENDING_UPDATE.with(|p| *p.borrow_mut() = Some(info.clone()));
+                if manual {
+                    prompt_and_upgrade(hwnd, &info);
+                } else {
+                    show_update_balloon(hwnd, &info);
+                }
+            }
+            updater::CheckOutcome::UpToDate if manual => {
+                MessageBoxW(
+                    hwnd,
+                    wide(&format!("当前已是最新版本 v{}。", updater::APP_VERSION)).as_ptr(),
+                    wide("RustShelf 更新").as_ptr(),
+                    MB_OK | MB_ICONINFORMATION,
+                );
+            }
+            updater::CheckOutcome::Error(err) if manual => {
+                MessageBoxW(
+                    hwnd,
+                    wide(&format!("检查更新失败：{err}")).as_ptr(),
+                    wide("RustShelf 更新").as_ptr(),
+                    MB_OK | MB_ICONWARNING,
+                );
+            }
+            _ => (),
+        }
+        return 0;
+    }
     if msg == CALLBACK {
         match l as u32 {
             WM_RBUTTONUP | WM_CONTEXTMENU => show_tray_menu(hwnd),
+            NIN_BALLOONUSERCLICK => {
+                if let Some(info) = PENDING_UPDATE.with(|p| p.borrow().clone()) {
+                    prompt_and_upgrade(hwnd, &info);
+                }
+            }
             WM_LBUTTONDBLCLK => {
                 if app(|a| a.fences.is_empty()) {
                     fence::create_new_fence(None);

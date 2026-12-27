@@ -4,7 +4,7 @@
 
 ## 使用
 
-前往 [Releases](https://github.com/shiscool/RustShelf/releases) 下载 `RustShelf-v1.0.0-win64.zip` 解压，双击 `RustShelf.exe` 即可运行。
+前往 [Releases](https://github.com/shiscool/RustShelf/releases/latest) 下载最新压缩包解压，双击 `RustShelf.exe` 即可运行（后续有新版本时可在托盘内直接一键更新）。
 
 - 拖入桌面文件即可收纳，拖出到桌面或解散格子时自动安全移回桌面。
 - 支持多 sheet 标签页（双击重命名）、文件夹实时映射、图标/列表视图、4 档图标大小与多种排序。

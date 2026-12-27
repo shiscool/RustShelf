@@ -129,7 +129,7 @@ pub unsafe fn draw_text_pargb(
     }
     let mut g = null_mut();
     if GdipGetImageGraphicsContext(bmp as _, &mut g) == 0 && !g.is_null() {
-        GdipSetTextRenderingHint(g, TextRenderingHintAntiAliasGridFit);
+        GdipSetTextRenderingHint(g, TextRenderingHintAntiAlias);
         GdipSetSmoothingMode(g, SmoothingModeHighQuality);
 
         let family_name = wide(face);
@@ -212,43 +212,46 @@ pub unsafe fn draw_text_pargb(
     surf.over_premultiplied_clipped(&buf, w, h, rect.left, rect.top, clip);
 }
 
-/// Draws text with a subtle contrast shadow/halo so it stays effortlessly readable
-/// even when the wallpaper behind the translucent glass has a similar brightness.
+/// Draws text with a subtle contrast shadow/halo so it stays readable over varying wallpapers
+/// without making thin CJK strokes look fuzzy or blocky.
 unsafe fn draw_text_with_shadow(
     surf: &mut Surface,
     text: &str,
     rect: RECT,
     argb_color: u32,
     dark_mode: bool,
+    with_shadow: bool,
     font_px: f32,
     bold: bool,
     align_left: bool,
     wrap: bool,
     clip: RECT,
 ) {
-    let shadow_col = if dark_mode {
-        argb(175, rgb(0, 0, 0))
-    } else {
-        argb(140, rgb(255, 255, 255))
-    };
-    let sr = RECT {
-        left: rect.left,
-        top: rect.top + 1,
-        right: rect.right,
-        bottom: rect.bottom + 1,
-    };
-    draw_text_pargb(
-        surf,
-        text,
-        sr,
-        shadow_col,
-        "Microsoft YaHei UI",
-        font_px,
-        bold,
-        align_left,
-        wrap,
-        clip,
-    );
+    if with_shadow {
+        let shadow_col = if dark_mode {
+            argb(76, rgb(0, 0, 0))
+        } else {
+            argb(90, rgb(255, 255, 255))
+        };
+        let sr = RECT {
+            left: rect.left,
+            top: rect.top + 1,
+            right: rect.right,
+            bottom: rect.bottom + 1,
+        };
+        draw_text_pargb(
+            surf,
+            text,
+            sr,
+            shadow_col,
+            "Microsoft YaHei UI",
+            font_px,
+            bold,
+            align_left,
+            wrap,
+            clip,
+        );
+    }
     draw_text_pargb(
         surf,
         text,
@@ -569,6 +572,7 @@ pub unsafe fn paint_fence(
             text_rect,
             if active { pal.text } else { pal.text_inactive },
             prefs.dark,
+            !active, // active tab pill already has strong solid contrast, keep text razor-sharp
             tab_font,
             active && fence.sheets.len() > 1,
             false,
@@ -592,6 +596,7 @@ pub unsafe fn paint_fence(
         plus_rect,
         pal.text,
         prefs.dark,
+        true,
         px(15, dpi) as f32,
         false,
         false,
@@ -704,6 +709,7 @@ pub unsafe fn paint_fence(
                         tr,
                         pal.text,
                         prefs.dark,
+                        true,
                         label_font,
                         false,
                         false,
@@ -723,6 +729,7 @@ pub unsafe fn paint_fence(
                         tr,
                         pal.text,
                         prefs.dark,
+                        true,
                         label_font,
                         false,
                         true,

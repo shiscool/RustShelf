@@ -8,6 +8,7 @@ mod shell_menu;
 mod storage;
 mod surface;
 mod tray;
+mod updater;
 
 use model::{AppPrefs, Fence};
 use std::{
