@@ -130,11 +130,12 @@ pub fn parse_release_json(json: &str) -> Option<ReleaseInfo> {
         .map(|(s, _)| s)
         .unwrap_or_default();
 
-    // Find browser_download_url ending with RustShelf.exe (case-insensitive)
+    // Find browser_download_url ending with .exe (matches RustShelf.exe or RustShelf-vX.Y.Z.exe)
     let mut pos = 0;
     let mut exe_url = None;
     while let Some((url, next)) = find_json_string_after(json, "browser_download_url", pos) {
-        if url.to_ascii_lowercase().ends_with("rustshelf.exe") {
+        let lower = url.to_ascii_lowercase();
+        if lower.ends_with(".exe") && lower.contains("rustshelf") {
             exe_url = Some(url);
             break;
         }

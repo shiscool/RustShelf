@@ -1,5 +1,5 @@
 {
-  "tag_name": "v1.1.2",
-  "body": "## RustShelf v1.1.2\n\n### 变更内容\n- 修复共享网络 / 代理环境下调用 GitHub API 触发 HTTP 403 限流导致检查更新失败的问题，改用免限流 CDN 清单（latest.json）检查更新。\n- 检测到已是最新版本时保持静默无弹窗，仅在有新版本时展示更新内容并提供一键升级。",
-  "browser_download_url": "https://github.com/shiscool/RustShelf/releases/download/v1.1.2/RustShelf.exe"
+  "tag_name": "v1.1.3",
+  "body": "## RustShelf v1.1.3\n\n### 变更内容\n- 为 RustShelf.exe 嵌入标准 Windows 版本信息（右键属性 -> 详细信息中可直接查看文件版本、产品名称与版本号）。\n- 规范发布文件名：可执行文件、免安装压缩包与源码包均统一采用英文命名并附带版本号（RustShelf-v1.1.3.exe / RustShelf-v1.1.3-win64.zip / RustShelf-v1.1.3-src.zip）。\n- 支持应用内自动识别带版本号的 exe 资产完成一键原地升级。",
+  "browser_download_url": "https://github.com/shiscool/RustShelf/releases/download/v1.1.3/RustShelf-v1.1.3.exe"
 }
