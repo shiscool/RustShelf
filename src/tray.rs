@@ -78,7 +78,7 @@ unsafe fn set_tray_icon(hwnd: HWND, add: bool) {
     } else {
         LoadIconW(null_mut(), IDI_APPLICATION)
     };
-    let tip = wide("桌面收纳格 (DesktopFrames)");
+    let tip = wide("RustShelf 桌面收纳格");
     let n = tip.len().min(data.szTip.len());
     data.szTip[..n].copy_from_slice(&tip[..n]);
     Shell_NotifyIconW(if add { NIM_ADD } else { NIM_DELETE }, &data);

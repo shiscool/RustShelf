@@ -69,28 +69,28 @@ pub fn palette(prefs: AppPrefs) -> Palette {
     let body_a = ((prefs.opacity_pct as u32 * 255) / 100).clamp(24, 245) as u8;
     if prefs.dark {
         Palette {
-            body: argb(body_a, rgb(28, 30, 36)),
-            tab_inactive: argb((body_a / 2).clamp(16, 60), rgb(255, 255, 255)),
-            tab_active: argb((body_a.saturating_add(72)).clamp(95, 195), rgb(255, 255, 255)),
-            tab_indicator: argb(230, rgb(120, 180, 255)),
-            line: argb(42, rgb(255, 255, 255)),
-            text: argb(255, rgb(246, 247, 250)),
-            text_inactive: argb(175, rgb(210, 214, 224)),
-            dim: argb(190, rgb(212, 216, 226)),
-            sel: argb(68, rgb(255, 255, 255)),
+            body: argb(body_a, rgb(22, 24, 30)),
+            tab_inactive: argb((body_a / 2).clamp(28, 85), rgb(16, 18, 24)),
+            tab_active: argb((body_a.saturating_add(115)).clamp(155, 225), rgb(24, 27, 34)),
+            tab_indicator: argb(240, rgb(120, 180, 255)),
+            line: argb(52, rgb(255, 255, 255)),
+            text: argb(255, rgb(248, 249, 252)),
+            text_inactive: argb(210, rgb(222, 226, 236)),
+            dim: argb(215, rgb(224, 228, 238)),
+            sel: argb(76, rgb(255, 255, 255)),
             accent: argb(255, rgb(96, 165, 250)),
         }
     } else {
-        // Soft warm-frosted translucent glass matching WinRust's panel in Image 1 & 2
+        // Soft warm-frosted translucent glass matching WinRust's panel
         Palette {
             body: argb(body_a, rgb(244, 241, 236)),
-            tab_inactive: argb((body_a / 2).clamp(14, 52), rgb(0, 0, 0)),
-            tab_active: argb((body_a.saturating_add(90)).clamp(125, 225), rgb(255, 255, 255)),
-            tab_indicator: argb(220, rgb(186, 134, 62)),
+            tab_inactive: argb((body_a / 2).clamp(18, 56), rgb(0, 0, 0)),
+            tab_active: argb((body_a.saturating_add(105)).clamp(150, 232), rgb(255, 255, 255)),
+            tab_indicator: argb(230, rgb(186, 134, 62)),
             line: argb((body_a.saturating_add(45)).clamp(70, 155), rgb(255, 255, 255)),
-            text: argb(255, rgb(24, 24, 26)),
-            text_inactive: argb(165, rgb(64, 62, 60)),
-            dim: argb(200, rgb(86, 84, 82)),
+            text: argb(255, rgb(22, 22, 24)),
+            text_inactive: argb(185, rgb(58, 56, 54)),
+            dim: argb(210, rgb(76, 74, 72)),
             sel: argb(52, rgb(24, 24, 28)),
             accent: argb(255, rgb(0, 120, 212)),
         }
@@ -149,7 +149,11 @@ pub unsafe fn draw_text_pargb(
         GdipCreateSolidFill(argb_color, &mut brush);
         let mut fmt = null_mut();
         GdipCreateStringFormat(
-            if wrap { 0 } else { StringFormatFlagsNoWrap as i32 },
+            if wrap {
+                0x0000_2000 // StringFormatFlagsLineLimit: never draw a half-clipped bottom line
+            } else {
+                StringFormatFlagsNoWrap as i32
+            },
             0,
             &mut fmt,
         );
@@ -206,6 +210,57 @@ pub unsafe fn draw_text_pargb(
     }
     GdipDisposeImage(bmp as _);
     surf.over_premultiplied_clipped(&buf, w, h, rect.left, rect.top, clip);
+}
+
+/// Draws text with a subtle contrast shadow/halo so it stays effortlessly readable
+/// even when the wallpaper behind the translucent glass has a similar brightness.
+unsafe fn draw_text_with_shadow(
+    surf: &mut Surface,
+    text: &str,
+    rect: RECT,
+    argb_color: u32,
+    dark_mode: bool,
+    font_px: f32,
+    bold: bool,
+    align_left: bool,
+    wrap: bool,
+    clip: RECT,
+) {
+    let shadow_col = if dark_mode {
+        argb(175, rgb(0, 0, 0))
+    } else {
+        argb(140, rgb(255, 255, 255))
+    };
+    let sr = RECT {
+        left: rect.left,
+        top: rect.top + 1,
+        right: rect.right,
+        bottom: rect.bottom + 1,
+    };
+    draw_text_pargb(
+        surf,
+        text,
+        sr,
+        shadow_col,
+        "Microsoft YaHei UI",
+        font_px,
+        bold,
+        align_left,
+        wrap,
+        clip,
+    );
+    draw_text_pargb(
+        surf,
+        text,
+        rect,
+        argb_color,
+        "Microsoft YaHei UI",
+        font_px,
+        bold,
+        align_left,
+        wrap,
+        clip,
+    );
 }
 
 unsafe fn sys_icon_index(path: &Path) -> Option<i32> {
@@ -508,12 +563,12 @@ pub unsafe fn paint_fence(
             right: tr.right - px(4, dpi),
             bottom: tr.bottom,
         };
-        draw_text_pargb(
+        draw_text_with_shadow(
             &mut surf,
             &sh.title,
             text_rect,
             if active { pal.text } else { pal.text_inactive },
-            "Microsoft YaHei UI",
+            prefs.dark,
             tab_font,
             active && fence.sheets.len() > 1,
             false,
@@ -531,12 +586,12 @@ pub unsafe fn paint_fence(
         right: (x + plus_w).min(w - px(EDGE_DIP, dpi)),
         bottom: tab_bot,
     };
-    draw_text_pargb(
+    draw_text_with_shadow(
         &mut surf,
         "+",
         plus_rect,
         pal.text,
-        "Microsoft YaHei UI",
+        prefs.dark,
         px(15, dpi) as f32,
         false,
         false,
@@ -643,12 +698,12 @@ pub unsafe fn paint_fence(
                         right: ix + cw - px(2, dpi),
                         bottom: iy + ch - px(2, dpi),
                     };
-                    draw_text_pargb(
+                    draw_text_with_shadow(
                         &mut surf,
                         &label,
                         tr,
                         pal.text,
-                        "Microsoft YaHei UI",
+                        prefs.dark,
                         label_font,
                         false,
                         false,
@@ -662,12 +717,12 @@ pub unsafe fn paint_fence(
                         right: ix + cw - px(4, dpi),
                         bottom: iy + ch,
                     };
-                    draw_text_pargb(
+                    draw_text_with_shadow(
                         &mut surf,
                         &label,
                         tr,
                         pal.text,
-                        "Microsoft YaHei UI",
+                        prefs.dark,
                         label_font,
                         false,
                         true,
