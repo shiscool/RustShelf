@@ -604,6 +604,31 @@ pub unsafe fn paint_fence(
         title_clip,
     );
 
+    if fence.locked {
+        let lock_w = px(18, dpi);
+        let lock_right = w - px(TITLE_INSET_DIP, dpi);
+        if lock_right - lock_w > plus_rect.right + px(4, dpi) {
+            let lock_rect = RECT {
+                left: lock_right - lock_w,
+                top: tab_top,
+                right: lock_right,
+                bottom: tab_bot,
+            };
+            draw_text_pargb(
+                &mut surf,
+                "\u{E72E}",
+                lock_rect,
+                pal.dim,
+                "Segoe MDL2 Assets",
+                px(12, dpi) as f32,
+                false,
+                false,
+                false,
+                title_clip,
+            );
+        }
+    }
+
     // Subtle horizontal separator line below tab bar
     let div_h = px(1, dpi).max(1);
     surf.fill_round(

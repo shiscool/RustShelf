@@ -250,6 +250,7 @@ pub unsafe fn create_new_fence(at: Option<POINT>) {
             w,
             h,
             dpi,
+            locked: false,
             hwnd: 0,
             sel: Selection::default(),
         });
@@ -1012,7 +1013,10 @@ unsafe extern "system" fn fence_proc(
             ClientToScreen(hwnd, &mut origin);
             let mut rc: RECT = std::mem::zeroed();
             GetClientRect(hwnd, &mut rc);
-            let dpi = app(|a| a.fences[idx].dpi);
+            let (dpi, locked) = app(|a| (a.fences[idx].dpi, a.fences[idx].locked));
+            if locked {
+                return HTCLIENT as LRESULT;
+            }
             fence_hit_test(
                 screen,
                 origin,
@@ -1241,19 +1245,21 @@ unsafe extern "system" fn fence_proc(
                         return 0;
                     }
                     None => {
-                        // Start dragging the fence by its title bar blank space
-                        let mut sp = pt;
-                        ClientToScreen(hwnd, &mut sp);
-                        let mut orig: RECT = std::mem::zeroed();
-                        GetWindowRect(hwnd, &mut orig);
-                        MOVE_DRAG.with(|m| {
-                            *m.borrow_mut() = Some(MoveDrag {
-                                fence_idx: idx,
-                                start_screen: sp,
-                                orig_rect: orig,
+                        // Start dragging the fence by its title bar blank space (unless locked)
+                        if !app(|a| a.fences[idx].locked) {
+                            let mut sp = pt;
+                            ClientToScreen(hwnd, &mut sp);
+                            let mut orig: RECT = std::mem::zeroed();
+                            GetWindowRect(hwnd, &mut orig);
+                            MOVE_DRAG.with(|m| {
+                                *m.borrow_mut() = Some(MoveDrag {
+                                    fence_idx: idx,
+                                    start_screen: sp,
+                                    orig_rect: orig,
+                                });
                             });
-                        });
-                        SetCapture(hwnd);
+                            SetCapture(hwnd);
+                        }
                         return 0;
                     }
                 }
@@ -1301,14 +1307,33 @@ unsafe extern "system" fn fence_proc(
                 repaint(hwnd);
             } else {
                 app(|a| a.fences[idx].sel.clear());
-                MARQUEE.with(|m| {
-                    *m.borrow_mut() = Some(Marquee {
-                        fence_idx: idx,
-                        start: pt,
-                        current: pt,
+                let locked = app(|a| a.fences[idx].locked);
+                let shift = GetKeyState(VK_SHIFT as i32) < 0;
+                if !locked && !shift {
+                    // Dragging blank body space moves the fence when unlocked
+                    let mut sp = pt;
+                    ClientToScreen(hwnd, &mut sp);
+                    let mut orig: RECT = std::mem::zeroed();
+                    GetWindowRect(hwnd, &mut orig);
+                    MOVE_DRAG.with(|m| {
+                        *m.borrow_mut() = Some(MoveDrag {
+                            fence_idx: idx,
+                            start_screen: sp,
+                            orig_rect: orig,
+                        });
                     });
-                });
-                SetCapture(hwnd);
+                    SetCapture(hwnd);
+                } else {
+                    // When locked (or holding Shift), blank-space drag performs marquee selection
+                    MARQUEE.with(|m| {
+                        *m.borrow_mut() = Some(Marquee {
+                            fence_idx: idx,
+                            start: pt,
+                            current: pt,
+                        });
+                    });
+                    SetCapture(hwnd);
+                }
                 repaint(hwnd);
             }
             0
@@ -1631,7 +1656,7 @@ unsafe extern "system" fn fence_proc(
             if had_sel {
                 repaint(hwnd);
             }
-            let (prefs, sheet_count, is_mirror, view, scale, sort) = app(|a| {
+            let (prefs, sheet_count, is_mirror, view, scale, sort, locked) = app(|a| {
                 let f = &a.fences[idx];
                 let sh = &f.sheets[f.active];
                 (
@@ -1641,6 +1666,7 @@ unsafe extern "system" fn fence_proc(
                     sh.view,
                     sh.scale,
                     sh.sort,
+                    f.locked,
                 )
             });
             let cmd = menu::show_fence_menu(
@@ -1653,6 +1679,7 @@ unsafe extern "system" fn fence_proc(
                 view,
                 scale,
                 sort,
+                locked,
             );
             match cmd {
                 menu::CMD_NEW_SHEET => add_new_sheet(hwnd, idx),
@@ -1706,6 +1733,14 @@ unsafe extern "system" fn fence_proc(
                         f.sheets[f.active].sort = s;
                     });
                     refresh_fence(idx);
+                    repaint(hwnd);
+                    save_all();
+                }
+                menu::CMD_TOGGLE_LOCK => {
+                    app(|a| {
+                        let f = &mut a.fences[idx];
+                        f.locked = !f.locked;
+                    });
                     repaint(hwnd);
                     save_all();
                 }

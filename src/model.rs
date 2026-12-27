@@ -123,6 +123,7 @@ pub struct Fence {
     pub w: i32,
     pub h: i32,
     pub dpi: u32,
+    pub locked: bool,
     pub hwnd: usize,
     pub sel: Selection,
 }
@@ -413,6 +414,9 @@ pub fn save_text(fences: &[Fence]) -> String {
             f.x, f.y, f.w, f.h, f.dpi
         ));
         out.push_str(&format!("active\t{}\n", f.active));
+        if f.locked {
+            out.push_str("locked\t1\n");
+        }
         for sh in &f.sheets {
             let view = match sh.view {
                 View::Icons => "icons",
@@ -466,6 +470,7 @@ pub fn load_text(s: &str) -> Vec<Fence> {
                         w: n(3, 340).clamp(200, 3000),
                         h: n(4, 280).clamp(120, 3000),
                         dpi,
+                        locked: false,
                         hwnd: 0,
                         sel: Selection::default(),
                     },
@@ -475,6 +480,11 @@ pub fn load_text(s: &str) -> Vec<Fence> {
             "active" if p.len() >= 2 => {
                 if let Some((_, saved)) = out.last_mut() {
                     *saved = p[1].parse::<usize>().ok();
+                }
+            }
+            "locked" if p.len() >= 2 => {
+                if let Some((last, _)) = out.last_mut() {
+                    last.locked = p[1].trim() == "1";
                 }
             }
             "sheet" if p.len() >= 5 => {
@@ -554,6 +564,7 @@ mod tests {
             w: 360,
             h: 280,
             dpi: 144,
+            locked: true,
             hwnd: 0,
             sel: Selection::default(),
         };
@@ -562,6 +573,7 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].active, 1);
         assert_eq!(loaded[0].dpi, 144);
+        assert!(loaded[0].locked);
         assert_eq!(loaded[0].sheets.len(), 2);
         assert_eq!(
             loaded[0].sheets[0].folder.as_deref(),
