@@ -21,6 +21,8 @@ use windows_sys::Win32::{
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const WM_UPDATE_RESULT: u32 = WM_APP + 50;
 
+const REPO_MANIFEST_URL: &str =
+    "https://raw.githubusercontent.com/shiscool/RustShelf/main/latest.json";
 const REPO_LATEST_API: &str = "https://api.github.com/repos/shiscool/RustShelf/releases/latest";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -238,7 +240,7 @@ extern "system" {
     fn WinHttpCloseHandle(handle: *mut c_void) -> i32;
 }
 
-fn http_get(url: &str, timeout_ms: i32) -> Result<Vec<u8>, String> {
+fn http_get(url: &str, timeout_ms: i32, accept: &str) -> Result<Vec<u8>, String> {
     unsafe {
         let agent = wide(&format!("RustShelf/{APP_VERSION}"));
         let session = WinHttpOpen(
@@ -309,7 +311,7 @@ fn http_get(url: &str, timeout_ms: i32) -> Result<Vec<u8>, String> {
             return Err("无法创建网络请求".into());
         }
 
-        let headers = wide("Accept: application/vnd.github+json\r\n");
+        let headers = wide(&format!("Accept: {accept}\r\n"));
         let ok = WinHttpSendRequest(
             req,
             headers.as_ptr(),
@@ -376,7 +378,10 @@ fn http_get(url: &str, timeout_ms: i32) -> Result<Vec<u8>, String> {
 }
 
 pub fn check_latest_sync() -> CheckOutcome {
-    match http_get(REPO_LATEST_API, 8000) {
+    // 1. Prefer raw.githubusercontent.com CDN manifest (no 60/hr GitHub API rate limit on shared/VPN IPs)
+    let text_res = http_get(REPO_MANIFEST_URL, 8000, "application/json")
+        .or_else(|_| http_get(REPO_LATEST_API, 8000, "application/vnd.github+json"));
+    match text_res {
         Ok(bytes) => {
             let text = String::from_utf8_lossy(&bytes);
             let Some(info) = parse_release_json(&text) else {
@@ -644,7 +649,7 @@ pub unsafe fn download_and_apply(owner: HWND, info: &ReleaseInfo) {
         return;
     };
 
-    let bytes = match http_get(&info.download_url, 30_000) {
+    let bytes = match http_get(&info.download_url, 30_000, "*/*") {
         Ok(b) => b,
         Err(e) => {
             MessageBoxW(

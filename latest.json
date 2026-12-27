@@ -1,0 +1,5 @@
+{
+  "tag_name": "v1.1.2",
+  "body": "## RustShelf v1.1.2\n\n### 变更内容\n- 修复共享网络 / 代理环境下调用 GitHub API 触发 HTTP 403 限流导致检查更新失败的问题，改用免限流 CDN 清单（latest.json）检查更新。\n- 检测到已是最新版本时保持静默无弹窗，仅在有新版本时展示更新内容并提供一键升级。",
+  "browser_download_url": "https://github.com/shiscool/RustShelf/releases/download/v1.1.2/RustShelf.exe"
+}
