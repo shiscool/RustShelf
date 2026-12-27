@@ -402,14 +402,7 @@ unsafe extern "system" fn controller_proc(
                     show_update_balloon(hwnd, &info);
                 }
             }
-            updater::CheckOutcome::UpToDate if manual => {
-                MessageBoxW(
-                    hwnd,
-                    wide(&format!("当前已是最新版本 v{}。", updater::APP_VERSION)).as_ptr(),
-                    wide("RustShelf 更新").as_ptr(),
-                    MB_OK | MB_ICONINFORMATION,
-                );
-            }
+            updater::CheckOutcome::UpToDate => {}
             updater::CheckOutcome::Error(err) if manual => {
                 MessageBoxW(
                     hwnd,
