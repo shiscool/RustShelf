@@ -677,33 +677,6 @@ pub unsafe fn paint_fence(
                 }
             }
 
-            let ms = max_scroll(sheet, w, h, dpi);
-            if ms > 0 {
-                let track_top = title_h + px(4, dpi);
-                let track_h = (h - track_top - px(4, dpi)).max(16);
-                let content_h = content_height(sheet, w, dpi).max(1);
-                let thumb_h = ((track_h as i64 * track_h as i64) / content_h as i64)
-                    .clamp(px(24, dpi) as i64, track_h as i64) as i32;
-                let thumb_y = track_top
-                    + ((track_h - thumb_h) as i64 * sheet.scroll as i64 / ms as i64) as i32;
-                let sb_w = px(4, dpi).max(3);
-                let sb_color = if prefs.dark {
-                    argb(110, rgb(255, 255, 255))
-                } else {
-                    argb(95, rgb(40, 40, 44))
-                };
-                surf.fill_round(
-                    RECT {
-                        left: w - sb_w - px(3, dpi),
-                        top: thumb_y,
-                        right: w - px(3, dpi),
-                        bottom: thumb_y + thumb_h,
-                    },
-                    sb_color,
-                    sb_w / 2,
-                );
-            }
-
             // Floating drop pill when dragging files over a populated sheet
             if drop_highlight {
                 let msg = format!("松开放入「{}」", sheet.title);
