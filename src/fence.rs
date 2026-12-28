@@ -126,7 +126,7 @@ pub unsafe fn refresh_sheet(fence_idx: usize, sheet_idx: usize) {
         } else {
             s.entries = entries;
             if f.active == sheet_idx {
-                f.sel.retain(s.entries.len());
+                f.sel.clear();
             }
             true
         }
@@ -602,13 +602,13 @@ pub unsafe fn on_ole_drag_leave(hwnd: HWND) {
     }
 }
 
-pub unsafe fn on_ole_drop(hwnd: HWND, screen_pt: POINT, paths: Vec<PathBuf>, copy_mode: bool) {
+pub unsafe fn on_ole_drop(hwnd: HWND, screen_pt: POINT, paths: Vec<PathBuf>, copy_mode: bool) -> bool {
     on_ole_drag_leave(hwnd);
     let Some(idx) = find_fence_index(hwnd) else {
-        return;
+        return false;
     };
     if paths.is_empty() {
-        return;
+        return false;
     }
 
     // Check if dropped directly onto a folder icon inside the active sheet
@@ -624,42 +624,10 @@ pub unsafe fn on_ole_drop(hwnd: HWND, screen_pt: POINT, paths: Vec<PathBuf>, cop
         entry.dir.then(|| entry.path.clone())
     });
 
-    let target = app(|a| {
-        let f = a.fences.get(idx)?;
-        let s = f.sheets.get(f.active)?;
-        Some((a.storage_root.clone(), s.id.clone(), s.folder.clone(), a.desktop.clone()))
-    });
-    let Some((storage_root, sheet_id, mapped_folder, desktop)) = target else {
-        return;
-    };
-    let dst_dir = if let Some(sub) = subfolder_target {
-        sub
-    } else {
-        match mapped_folder {
-            Some(dir) => dir,
-            None => match storage::ensure_sheet_dir(&storage_root, &sheet_id) {
-                Ok(d) => d,
-                Err(_) => return,
-            },
-        }
-    };
-
-    let mut changed = false;
-    for src in paths {
-        let ok = if copy_mode {
-            storage::copy_into_dir(&src, &dst_dir).is_ok()
-        } else {
-            storage::move_into_dir(&src, &dst_dir).is_ok()
-        };
-        if ok {
-            changed = true;
-        }
+    if let Some(dir) = subfolder_target.or_else(|| crate::files::target(idx)) {
+        return crate::files::transfer(hwnd, &paths, &dir, !copy_mode);
     }
-    if changed {
-        storage::notify_desktop_debounced(&desktop);
-        refresh_fence(idx);
-        repaint(hwnd);
-    }
+    false
 }
 
 unsafe fn handle_drop_files(hwnd: HWND, idx: usize, hdrop: HDROP) {
@@ -679,33 +647,8 @@ unsafe fn handle_drop_files(hwnd: HWND, idx: usize, hdrop: HDROP) {
         return;
     }
 
-    let target = app(|a| {
-        let f = a.fences.get(idx)?;
-        let s = f.sheets.get(f.active)?;
-        let dir = s.folder.clone();
-        Some((a.storage_root.clone(), s.id.clone(), dir, a.desktop.clone()))
-    });
-    let Some((storage_root, sheet_id, mapped_folder, desktop)) = target else {
-        return;
-    };
-    let dst_dir = match mapped_folder {
-        Some(dir) => dir,
-        None => match storage::ensure_sheet_dir(&storage_root, &sheet_id) {
-            Ok(d) => d,
-            Err(_) => return,
-        },
-    };
-
-    let mut moved_any = false;
-    for src in paths {
-        if storage::move_into_dir(&src, &dst_dir).is_ok() {
-            moved_any = true;
-        }
-    }
-    if moved_any {
-        storage::notify_desktop_debounced(&desktop);
-        refresh_fence(idx);
-        repaint(hwnd);
+    if let Some(dir) = crate::files::target(idx) {
+        crate::files::transfer(hwnd, &paths, &dir, GetKeyState(VK_CONTROL as i32) >= 0);
     }
 }
 
@@ -1527,65 +1470,19 @@ unsafe extern "system" fn fence_proc(
                         };
                         let mut sp = pt;
                         ClientToScreen(hwnd, &mut sp);
-                        let (selected_paths, is_mirror, storage_root, desktop) = app(|a| {
-                            let f = &a.fences[idx];
-                            let is_mirror = f
-                                .sheets
-                                .get(f.active)
-                                .is_some_and(|sh| sh.folder.is_some());
-                            let paths = f
-                                .sheets
-                                .get(f.active)
-                                .map(|sh| {
-                                    f.sel
-                                        .items
-                                        .iter()
-                                        .filter_map(|&k| sh.entries.get(k).map(|e| e.path.clone()))
-                                        .collect::<Vec<_>>()
-                                })
-                                .unwrap_or_default();
-                            (paths, is_mirror, a.storage_root.clone(), a.desktop.clone())
-                        });
-                        if !selected_paths.is_empty() {
-                            match fence_at_screen_point(sp) {
-                                None if !is_mirror => {
-                                    // Dropped outside all fences -> move back to Desktop (storage sheets only!)
-                                    if storage::release_paths_to_desktop(&selected_paths, &desktop)
-                                        > 0
-                                    {
-                                        refresh_fence(idx);
-                                        repaint(hwnd);
-                                    }
-                                }
-                                Some((dst_idx, dst_hwnd)) if dst_idx != idx => {
-                                    // Dropped onto another fence -> move to that fence's active sheet!
-                                    if let Some(dst_dir) = app(|a| {
-                                        let sh = a
-                                            .fences
-                                            .get(dst_idx)?
-                                            .sheets
-                                            .get(a.fences.get(dst_idx)?.active)?;
-                                        Some(
-                                            sh.folder
-                                                .clone()
-                                                .unwrap_or_else(|| {
-                                                    storage::sheet_dir(&storage_root, &sh.id)
-                                                }),
-                                        )
-                                    }) {
-                                        let _ = std::fs::create_dir_all(&dst_dir);
-                                        for p in &selected_paths {
-                                            let _ = storage::move_into_dir(p, &dst_dir);
-                                        }
-                                        refresh_fence(idx);
-                                        refresh_fence(dst_idx);
-                                        repaint(hwnd);
-                                        repaint(dst_hwnd);
-                                    }
-                                }
-                                _ => {}
-                            }
+                        let paths = crate::files::selected(idx);
+                        let cut = GetKeyState(VK_CONTROL as i32) >= 0;
+                        let hit = WindowFromPoint(sp);
+                        let root = GetAncestor(hit, GA_ROOT);
+                        let dest = match fence_at_screen_point(sp) {
+                            Some((other, target)) if other != idx && root == target => crate::files::target(other),
+                            None if !root.is_null() && root == desktop_host() => Some(app(|a| a.desktop.clone())),
+                            _ => None,
+                        };
+                        if let Some(dir) = dest {
+                            crate::files::transfer(hwnd, &paths, &dir, cut);
                         }
+                        repaint(hwnd);
                     } else if d.collapse_on_up {
                         app(|a| a.fences[idx].sel.select_only(d.clicked_item));
                         repaint(hwnd);
@@ -1621,15 +1518,11 @@ unsafe extern "system" fn fence_proc(
 
             if let Some(k) = item_hit {
                 // Right-clicked an item: select it if not already in multi-selection, then show Shell menu + "移出到桌面"
-                let (paths, is_mirror, desktop) = app(|a| {
+                let (paths, desktop) = app(|a| {
                     let f = &mut a.fences[idx];
                     if !f.sel.contains(k) {
                         f.sel.select_only(k);
                     }
-                    let is_mirror = f
-                        .sheets
-                        .get(f.active)
-                        .is_some_and(|sh| sh.folder.is_some());
                     let paths = f
                         .sheets
                         .get(f.active)
@@ -1641,12 +1534,12 @@ unsafe extern "system" fn fence_proc(
                                 .collect::<Vec<_>>()
                         })
                         .unwrap_or_default();
-                    (paths, is_mirror, a.desktop.clone())
+                    (paths, a.desktop.clone())
                 });
                 repaint(hwnd);
                 if let Some(first) = paths.first() {
-                    if shell_menu::show_with_release(hwnd, first, sp, !is_mirror) {
-                        storage::release_paths_to_desktop(&paths, &desktop);
+                    if shell_menu::show_with_release(hwnd, first, sp, true) {
+                        crate::files::transfer(hwnd, &paths, &desktop, true);
                         refresh_fence(idx);
                         repaint(hwnd);
                     } else {
@@ -1691,6 +1584,7 @@ unsafe extern "system" fn fence_proc(
                 sort,
             );
             match cmd {
+                menu::CMD_PASTE => crate::files::paste(hwnd, idx),
                 menu::CMD_NEW_SHEET => add_new_sheet(hwnd, idx),
                 menu::CMD_DEL_SHEET => delete_active_sheet(hwnd, idx),
                 menu::CMD_NEW_FENCE => create_new_fence(Some(POINT {
@@ -1754,6 +1648,7 @@ unsafe extern "system" fn fence_proc(
             if let Some(idx) = find_fence_index(hwnd) {
                 let vk = w as u16;
                 let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
+                if crate::files::key(hwnd, idx, vk, ctrl, l & (1 << 30) != 0) { return 0; }
                 if vk == VK_RETURN {
                     let paths = app(|a| {
                         let f = &a.fences[idx];

@@ -21,6 +21,7 @@ use windows_sys::Win32::{
     },
 };
 
+pub const CMD_PASTE: usize = 40;
 pub const CMD_NEW_SHEET: usize = 1;
 pub const CMD_DEL_SHEET: usize = 2;
 pub const CMD_NEW_FENCE: usize = 3;
@@ -673,6 +674,9 @@ pub unsafe fn show_fence_menu(
     ensure_class();
 
     let mut items = vec![MenuItem::action(CMD_NEW_SHEET, "\u{E710}", "新建 sheet", false)];
+    if crate::files::can_paste() {
+        items.insert(0, MenuItem::action(CMD_PASTE, "\u{E77F}", "粘贴", false));
+    }
     if sheet_count > 1 {
         items.push(MenuItem::action(
             CMD_DEL_SHEET,

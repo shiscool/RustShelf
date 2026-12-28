@@ -150,8 +150,8 @@ unsafe fn extract_paths(data_obj: *mut c_void) -> Vec<PathBuf> {
 }
 
 fn desired_effect(grf_key_state: u32, allowed: u32) -> u32 {
-    if (grf_key_state & MK_CONTROL) != 0 && (allowed & DROPEFFECT_COPY) != 0 {
-        DROPEFFECT_COPY
+    if (grf_key_state & MK_CONTROL) != 0 {
+        allowed & DROPEFFECT_COPY
     } else if (allowed & DROPEFFECT_MOVE) != 0 {
         DROPEFFECT_MOVE
     } else if (allowed & DROPEFFECT_COPY) != 0 {
@@ -276,22 +276,18 @@ unsafe extern "system" fn drop(
     let me = &mut *(this as *mut FenceDropTarget);
     let had_files = me.has_files;
     me.has_files = false;
-    let copy_mode = (grf_key_state & MK_CONTROL) != 0;
-    let paths = if had_files {
+    let effect = if pdw_effect.is_null() { DROPEFFECT_NONE } else { desired_effect(grf_key_state, *pdw_effect) };
+    let copy_mode = effect == DROPEFFECT_COPY;
+    let paths = if had_files && effect != DROPEFFECT_NONE {
         extract_paths(p_data_obj)
     } else {
         Vec::new()
     };
+    let done = crate::fence::on_ole_drop(me.hwnd as HWND, POINT { x: pt.x, y: pt.y }, paths, copy_mode);
     if !pdw_effect.is_null() {
-        // We perform the move/copy directly ourselves; return COPY or NONE so the drag source
-        // does not try to delete an already-moved file or show a spurious error.
-        *pdw_effect = if paths.is_empty() {
-            DROPEFFECT_NONE
-        } else {
-            DROPEFFECT_COPY
-        };
+        // The target already performed the operation. Never ask the source to delete again.
+        *pdw_effect = if done { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
     }
-    crate::fence::on_ole_drop(me.hwnd as HWND, POINT { x: pt.x, y: pt.y }, paths, copy_mode);
     S_OK
 }
 
@@ -318,4 +314,17 @@ pub unsafe fn init_ole() {
 
 pub unsafe fn shutdown_ole() {
     OleUninitialize();
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ctrl_drag_never_turns_into_a_move() {
+        assert_eq!(desired_effect(MK_CONTROL, DROPEFFECT_MOVE), DROPEFFECT_NONE);
+        assert_eq!(desired_effect(MK_CONTROL, DROPEFFECT_COPY | DROPEFFECT_MOVE), DROPEFFECT_COPY);
+        assert_eq!(desired_effect(0, DROPEFFECT_COPY), DROPEFFECT_COPY);
+        assert_eq!(desired_effect(0, DROPEFFECT_COPY | DROPEFFECT_MOVE), DROPEFFECT_MOVE);
+    }
 }

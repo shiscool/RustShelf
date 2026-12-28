@@ -112,34 +112,6 @@ pub fn move_into_dir(src: &Path, dst_dir: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// Safely copies a file or directory into `dst_dir` without overwriting existing files.
-pub fn copy_into_dir(src: &Path, dst_dir: &Path) -> io::Result<PathBuf> {
-    if !src.exists() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "source missing"));
-    }
-    fs::create_dir_all(dst_dir)?;
-    if let (Ok(s_canon), Ok(d_canon)) = (fs::canonicalize(src), fs::canonicalize(dst_dir)) {
-        if d_canon.starts_with(&s_canon) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "cannot copy directory into itself",
-            ));
-        }
-    }
-    let name = src
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?
-        .to_string_lossy()
-        .into_owned();
-    let dst = unique_dest(dst_dir, &name);
-    if src.is_dir() {
-        copy_dir_recursive(src, &dst)?;
-    } else {
-        fs::copy(src, &dst)?;
-    }
-    Ok(dst)
-}
-
 /// Moves every item in a sheet's storage folder back to the Desktop and removes the empty storage folder.
 pub fn release_all_to_desktop(storage_root: &Path, sheet_id: &str, desktop: &Path) -> usize {
     let dir = sheet_dir(storage_root, sheet_id);
@@ -152,20 +124,6 @@ pub fn release_all_to_desktop(storage_root: &Path, sheet_id: &str, desktop: &Pat
         }
     }
     let _ = fs::remove_dir(&dir);
-    if moved > 0 {
-        notify_desktop_debounced(desktop);
-    }
-    moved
-}
-
-/// Moves specific paths back to the Desktop.
-pub fn release_paths_to_desktop(paths: &[PathBuf], desktop: &Path) -> usize {
-    let mut moved = 0;
-    for p in paths {
-        if move_into_dir(p, desktop).is_ok() {
-            moved += 1;
-        }
-    }
     if moved > 0 {
         notify_desktop_debounced(desktop);
     }

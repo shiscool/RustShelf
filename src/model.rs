@@ -79,12 +79,6 @@ impl Selection {
         self.items = (0..n).collect();
         self.anchor = (n > 0).then_some(0);
     }
-    pub fn retain(&mut self, n: usize) {
-        self.items.retain(|&k| k < n);
-        if self.anchor.is_some_and(|a| a >= n) {
-            self.anchor = None;
-        }
-    }
 }
 
 #[derive(Clone, Debug)]

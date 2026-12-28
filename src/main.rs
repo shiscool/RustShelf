@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod fence;
+mod files;
 mod menu;
 mod model;
 mod ole_drop;
