@@ -7,7 +7,7 @@ use std::{
     ffi::c_void,
     fs,
     os::windows::process::CommandExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     ptr::{null, null_mut},
 };
@@ -638,6 +638,24 @@ pub unsafe fn show_update_dialog(owner: HWND, info: &ReleaseInfo) -> bool {
     ) == 1
 }
 
+/// If the current executable has a versioned filename like `RustShelf-v1.1.3.exe`, returns the
+/// updated path `RustShelf-<tag>.exe` in the same folder; otherwise keeps `cur_exe` unchanged.
+pub fn target_exe_path(cur_exe: &Path, tag: &str) -> PathBuf {
+    let name = cur_exe.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("rustshelf-v") && lower.ends_with(".exe") {
+        let clean_tag = tag.trim();
+        let norm_tag = if clean_tag.starts_with(['v', 'V']) {
+            format!("v{}", &clean_tag[1..])
+        } else {
+            format!("v{clean_tag}")
+        };
+        cur_exe.with_file_name(format!("RustShelf-{norm_tag}.exe"))
+    } else {
+        cur_exe.to_path_buf()
+    }
+}
+
 /// Downloads the new exe and atomically swaps + restarts the running executable in place.
 pub unsafe fn download_and_apply(owner: HWND, info: &ReleaseInfo) {
     let Ok(cur_exe) = std::env::current_exe() else {
@@ -673,7 +691,8 @@ pub unsafe fn download_and_apply(owner: HWND, info: &ReleaseInfo) {
         return;
     }
 
-    let new_exe: PathBuf = cur_exe.with_extension("new.exe");
+    let target_exe = target_exe_path(&cur_exe, &info.tag);
+    let new_exe: PathBuf = target_exe.with_extension("new.exe");
     if let Err(e) = fs::write(&new_exe, &bytes) {
         MessageBoxW(
             owner,
@@ -684,17 +703,30 @@ pub unsafe fn download_and_apply(owner: HWND, info: &ReleaseInfo) {
         return;
     }
 
-    // Spawn a tiny hidden swapper script that waits for our process to exit, replaces the exe, and relaunches.
+    // Spawn a tiny hidden swapper script that waits for our process to exit, moves the new exe
+    // into `target_exe`, removes the old versioned exe if the filename changed, and relaunches.
     let pid = std::process::id();
     let cur_str = cur_exe.to_string_lossy().replace('\'', "''");
+    let target_str = target_exe.to_string_lossy().replace('\'', "''");
     let new_str = new_exe.to_string_lossy().replace('\'', "''");
+    let cleanup = if target_exe != cur_exe {
+        format!(
+            "for ($j=0; $j -lt 20; $j++) {{ \
+               try {{ if (Test-Path -LiteralPath '{cur_str}') {{ Remove-Item -LiteralPath '{cur_str}' -Force }}; break }} \
+               catch {{ Start-Sleep -Milliseconds 250 }} \
+             }}; "
+        )
+    } else {
+        String::new()
+    };
     let ps_cmd = format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
          for ($i=0; $i -lt 20; $i++) {{ \
-           try {{ Move-Item -LiteralPath '{new_str}' -Destination '{cur_str}' -Force; break }} \
+           try {{ Move-Item -LiteralPath '{new_str}' -Destination '{target_str}' -Force; break }} \
            catch {{ Start-Sleep -Milliseconds 250 }} \
          }}; \
-         Start-Process -FilePath '{cur_str}'"
+         {cleanup}\
+         Start-Process -FilePath '{target_str}'"
     );
     let spawned = Command::new("powershell.exe")
         .args([
@@ -751,5 +783,17 @@ mod tests {
         assert_eq!(info.version, "1.1.0");
         assert!(info.notes.contains("修复深色字体清晰度"));
         assert!(info.download_url.ends_with("/RustShelf.exe"));
+    }
+
+    #[test]
+    fn target_exe_path_updates_versioned_filename() {
+        assert_eq!(
+            target_exe_path(Path::new(r"D:\Tools\RustShelf-v1.1.3.exe"), "v1.1.5"),
+            PathBuf::from(r"D:\Tools\RustShelf-v1.1.5.exe")
+        );
+        assert_eq!(
+            target_exe_path(Path::new(r"D:\Tools\RustShelf.exe"), "v1.1.5"),
+            PathBuf::from(r"D:\Tools\RustShelf.exe")
+        );
     }
 }
