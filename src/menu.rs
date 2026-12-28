@@ -35,7 +35,6 @@ pub const CMD_SIZE_125: usize = 10;
 pub const CMD_SORT_NAME: usize = 30;
 pub const CMD_SORT_DATE: usize = 31;
 pub const CMD_SORT_SIZE: usize = 32;
-pub const CMD_TOGGLE_LOCK: usize = 13;
 pub const CMD_DISSOLVE: usize = 11;
 
 const MENU_CLASS: &str = "DesktopFramesGlassMenuV20";
@@ -670,7 +669,6 @@ pub unsafe fn show_fence_menu(
     view: View,
     scale: u32,
     sort: SortBy,
-    locked: bool,
 ) -> usize {
     ensure_class();
 
@@ -737,12 +735,6 @@ pub unsafe fn show_fence_menu(
         ],
     ));
     items.push(MenuItem::sep());
-    items.push(MenuItem::action(
-        CMD_TOGGLE_LOCK,
-        if locked { "\u{E72E}" } else { "\u{E785}" },
-        if locked { "解锁收纳格" } else { "锁定收纳格" },
-        locked,
-    ));
     items.push(MenuItem::action(CMD_DISSOLVE, "\u{E74D}", "解散格子", false));
 
     let shadow = px(SHADOW_DIP, dpi);

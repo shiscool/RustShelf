@@ -1,5 +1,5 @@
 {
-  "tag_name": "v1.1.4",
-  "body": "## RustShelf v1.1.4\n\n### 新功能\n- 空白区域拖动移动收纳格：未锁定时，在收纳格内容区空白处左键拖动即可直接移动收纳格；已锁定或按住 Shift + 左键拖动空白处时仍支持框选多选文件。\n- 锁定 / 解锁收纳格：右键菜单新增「锁定收纳格 / 解锁收纳格」开关并持久化保存，锁定后禁止移动与缩放，标题栏右侧显示柔和锁图标提示。",
-  "browser_download_url": "https://github.com/shiscool/RustShelf/releases/download/v1.1.4/RustShelf-v1.1.4.exe"
+  "tag_name": "v1.1.5",
+  "body": "## RustShelf v1.1.5\n\n### 改进\n- 标题栏右侧常态显示小锁按钮（未锁定时为柔和开锁图标，锁定时为高亮关锁图标），直接左键点击即可切换锁定/解锁，不再占用右键菜单。\n- 简化空白区拖动逻辑：未锁定时拖动内容区空白直接移动收纳格，锁定时拖动空白进行框选多选（移除 Shift 修饰键分支）。",
+  "browser_download_url": "https://github.com/shiscool/RustShelf/releases/download/v1.1.5/RustShelf-v1.1.5.exe"
 }

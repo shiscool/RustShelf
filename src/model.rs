@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows_sys::Win32::{
-    Foundation::POINT,
+    Foundation::{POINT, RECT},
     UI::WindowsAndMessaging::{
         HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
         HTTOPRIGHT,
@@ -212,10 +212,23 @@ pub fn plus_left(sheets: &[Sheet], dpi: u32) -> i32 {
             .sum::<i32>()
 }
 
+pub fn lock_button_rect(client_w: i32, dpi: u32) -> RECT {
+    let title_h = px(TITLE_H_DIP, dpi);
+    let w = px(22, dpi);
+    let right = client_w - px(TITLE_INSET_DIP, dpi);
+    RECT {
+        left: (right - w).max(0),
+        top: px(5, dpi),
+        right,
+        bottom: title_h - px(5, dpi),
+    }
+}
+
 pub fn min_fence_width(sheets: &[Sheet], dpi: u32) -> i32 {
     (plus_left(sheets, dpi)
         + px(PLUS_W_DIP, dpi)
         + px(PLUS_TRAILING_DIP, dpi)
+        + px(24, dpi)
         + px(EDGE_DIP, dpi).max(6))
     .max(px(220, dpi))
 }

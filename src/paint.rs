@@ -604,29 +604,20 @@ pub unsafe fn paint_fence(
         title_clip,
     );
 
-    if fence.locked {
-        let lock_w = px(18, dpi);
-        let lock_right = w - px(TITLE_INSET_DIP, dpi);
-        if lock_right - lock_w > plus_rect.right + px(4, dpi) {
-            let lock_rect = RECT {
-                left: lock_right - lock_w,
-                top: tab_top,
-                right: lock_right,
-                bottom: tab_bot,
-            };
-            draw_text_pargb(
-                &mut surf,
-                "\u{E72E}",
-                lock_rect,
-                pal.dim,
-                "Segoe MDL2 Assets",
-                px(12, dpi) as f32,
-                false,
-                false,
-                false,
-                title_clip,
-            );
-        }
+    let lock_rect = lock_button_rect(w, dpi);
+    if lock_rect.left > plus_rect.right + px(4, dpi) {
+        draw_text_pargb(
+            &mut surf,
+            if fence.locked { "\u{E72E}" } else { "\u{E785}" },
+            lock_rect,
+            if fence.locked { pal.accent } else { pal.dim },
+            "Segoe MDL2 Assets",
+            px(13, dpi) as f32,
+            false,
+            false,
+            false,
+            title_clip,
+        );
     }
 
     // Subtle horizontal separator line below tab bar

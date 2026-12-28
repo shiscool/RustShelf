@@ -1205,6 +1205,18 @@ unsafe extern "system" fn fence_proc(
                 (d, px(TITLE_H_DIP, d))
             });
             if pt.y < title_h {
+                let mut crc: RECT = std::mem::zeroed();
+                GetClientRect(hwnd, &mut crc);
+                let lock_rc = lock_button_rect(crc.right - crc.left, dpi);
+                if pt.x >= lock_rc.left && pt.x < lock_rc.right && pt.y >= lock_rc.top && pt.y < lock_rc.bottom {
+                    app(|a| {
+                        let f = &mut a.fences[idx];
+                        f.locked = !f.locked;
+                    });
+                    repaint(hwnd);
+                    save_all();
+                    return 0;
+                }
                 // Check tab hits and "+" button
                 let hit = app(|a| {
                     let f = &a.fences[idx];
@@ -1308,8 +1320,7 @@ unsafe extern "system" fn fence_proc(
             } else {
                 app(|a| a.fences[idx].sel.clear());
                 let locked = app(|a| a.fences[idx].locked);
-                let shift = GetKeyState(VK_SHIFT as i32) < 0;
-                if !locked && !shift {
+                if !locked {
                     // Dragging blank body space moves the fence when unlocked
                     let mut sp = pt;
                     ClientToScreen(hwnd, &mut sp);
@@ -1324,7 +1335,7 @@ unsafe extern "system" fn fence_proc(
                     });
                     SetCapture(hwnd);
                 } else {
-                    // When locked (or holding Shift), blank-space drag performs marquee selection
+                    // When locked, blank-space drag performs marquee selection
                     MARQUEE.with(|m| {
                         *m.borrow_mut() = Some(Marquee {
                             fence_idx: idx,
@@ -1656,7 +1667,7 @@ unsafe extern "system" fn fence_proc(
             if had_sel {
                 repaint(hwnd);
             }
-            let (prefs, sheet_count, is_mirror, view, scale, sort, locked) = app(|a| {
+            let (prefs, sheet_count, is_mirror, view, scale, sort) = app(|a| {
                 let f = &a.fences[idx];
                 let sh = &f.sheets[f.active];
                 (
@@ -1666,7 +1677,6 @@ unsafe extern "system" fn fence_proc(
                     sh.view,
                     sh.scale,
                     sh.sort,
-                    f.locked,
                 )
             });
             let cmd = menu::show_fence_menu(
@@ -1679,7 +1689,6 @@ unsafe extern "system" fn fence_proc(
                 view,
                 scale,
                 sort,
-                locked,
             );
             match cmd {
                 menu::CMD_NEW_SHEET => add_new_sheet(hwnd, idx),
@@ -1733,14 +1742,6 @@ unsafe extern "system" fn fence_proc(
                         f.sheets[f.active].sort = s;
                     });
                     refresh_fence(idx);
-                    repaint(hwnd);
-                    save_all();
-                }
-                menu::CMD_TOGGLE_LOCK => {
-                    app(|a| {
-                        let f = &mut a.fences[idx];
-                        f.locked = !f.locked;
-                    });
                     repaint(hwnd);
                     save_all();
                 }
