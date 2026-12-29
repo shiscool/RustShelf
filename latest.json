@@ -1,5 +1,5 @@
 {
-  "tag_name": "v1.1.5",
-  "body": "## RustShelf v1.1.5\n\n### 改进\n- 标题栏右侧常态显示小锁按钮（未锁定时为柔和开锁图标，锁定时为高亮关锁图标），直接左键点击即可切换锁定/解锁，不再占用右键菜单。\n- 简化空白区拖动逻辑：未锁定时拖动内容区空白直接移动收纳格，锁定时拖动空白进行框选多选。\n- 修复应用内升级时带版本号文件名未同步更新的问题：从 `RustShelf-v1.1.x.exe` 升级后会自动改名为新版本号并清理旧文件。",
-  "browser_download_url": "https://github.com/shiscool/RustShelf/releases/download/v1.1.5/RustShelf-v1.1.5.exe"
+  "tag_name": "v1.1.6",
+  "body": "## RustShelf v1.1.6\n\n### 新功能与改进\n- **同收纳格跨页签拖拽**：支持直接将收纳格中的文件拖到同一收纳格的其他 sheet 标签页（或跨收纳格的指定页签），悬停时标签页高亮提示。\n- **剪贴板、回收站与桌面互传**：支持收纳格内 `Ctrl+C` / `Ctrl+X` / `Ctrl+V`、`Delete` 移入回收站，以及收纳格与桌面之间的文件移动/复制。\n- **可撤销文件操作（Ctrl+Z / Ctrl+Y）**：记录多文件 Shell 操作的实际目标路径与回收站条目，支持完整撤销与重做，并保护已编辑的副本不被误删。\n- **排序与键盘体验增强**：支持按类型排序（文件夹优先、扩展名自然分组）并记忆升序/降序方向；支持 `F2` 重命名、`F5` 刷新、方向键选择与多选传递给系统右键菜单。",
+  "browser_download_url": "https://github.com/shiscool/RustShelf/releases/download/v1.1.6/RustShelf-v1.1.6.exe"
 }
