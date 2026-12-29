@@ -31,15 +31,20 @@ pub fn selected(idx: usize) -> Vec<PathBuf> {
     })
 }
 
-pub fn target(idx: usize) -> Option<PathBuf> {
+pub fn target_sheet(idx: usize, sheet_idx: usize) -> Option<PathBuf> {
     app(|a| {
         let f = a.fences.get(idx)?;
-        let sheet = f.sheets.get(f.active)?;
+        let sheet = f.sheets.get(sheet_idx)?;
         match &sheet.folder {
             Some(dir) => Some(dir.clone()),
             None => storage::ensure_sheet_dir(&a.storage_root, &sheet.id).ok(),
         }
     })
+}
+
+pub fn target(idx: usize) -> Option<PathBuf> {
+    let active = app(|a| a.fences.get(idx).map(|f| f.active))?;
+    target_sheet(idx, active)
 }
 
 fn path_list(paths: &[PathBuf]) -> Vec<u16> {

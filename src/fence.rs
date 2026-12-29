@@ -45,6 +45,7 @@ struct ItemDrag {
     dragging: bool,
     clicked_item: usize,
     collapse_on_up: bool,
+    tab_target: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -156,7 +157,43 @@ pub unsafe fn repaint(hwnd: HWND) {
             .map(|q| (q.start, q.current))
     });
     let drop_hl = DROP_HOVER_HWND.with(|h| *h.borrow() == hwnd as usize);
-    paint::paint_fence(hwnd, &fence, prefs, marquee, drop_hl);
+    let tab_drop_target = ITEM_DRAG.with(|d| {
+        d.borrow()
+            .filter(|d| d.dragging)
+            .and_then(|d| d.tab_target)
+            .filter(|&(f, _)| f == idx)
+            .map(|(_, s)| s)
+    });
+    paint::paint_fence(hwnd, &fence, prefs, marquee, drop_hl, tab_drop_target);
+}
+
+unsafe fn item_tab_target(src_idx: usize, screen: POINT) -> Option<(usize, usize)> {
+    let (other, target) = fence_at_screen_point(screen)?;
+    let hit = WindowFromPoint(screen);
+    let root = GetAncestor(hit, GA_ROOT);
+    if root.is_null() || root != target {
+        return None;
+    }
+    let mut cp = screen;
+    ScreenToClient(target, &mut cp);
+    app(|a| {
+        let f = a.fences.get(other)?;
+        let dpi = f.dpi;
+        let title_h = px(TITLE_H_DIP, dpi);
+        if cp.y < 0 || cp.y >= title_h {
+            return None;
+        }
+        let gap = px(TAB_GAP_DIP, dpi);
+        let mut x = px(TITLE_INSET_DIP, dpi);
+        for (k, sh) in f.sheets.iter().enumerate() {
+            let tw = tab_width(&sh.title, dpi);
+            if cp.x >= x && cp.x < x + tw {
+                return (other != src_idx || k != f.active).then_some((other, k));
+            }
+            x += tw + gap;
+        }
+        None
+    })
 }
 
 pub unsafe fn repaint_all() {
@@ -1278,6 +1315,7 @@ unsafe extern "system" fn fence_proc(
                         dragging: false,
                         clicked_item: k,
                         collapse_on_up,
+                        tab_target: None,
                     });
                 });
                 SetCapture(hwnd);
@@ -1433,12 +1471,13 @@ unsafe extern "system" fn fence_proc(
                 return 0;
             }
 
-            // 3. Item drag threshold check
+            // 3. Item drag threshold check & tab hover target
+            let mut sp = pt;
+            ClientToScreen(hwnd, &mut sp);
+            let mut to_repaint: Vec<HWND> = Vec::new();
             ITEM_DRAG.with(|d| {
                 if let Some(drag) = d.borrow_mut().as_mut().filter(|d| d.fence_idx == idx) {
                     if !drag.dragging {
-                        let mut sp = pt;
-                        ClientToScreen(hwnd, &mut sp);
                         if (sp.x - drag.start_screen.x).abs() > 6
                             || (sp.y - drag.start_screen.y).abs() > 6
                         {
@@ -1446,8 +1485,25 @@ unsafe extern "system" fn fence_proc(
                             SetCursor(LoadCursorW(null_mut(), IDC_SIZEALL));
                         }
                     }
+                    if drag.dragging {
+                        let next_tab = item_tab_target(idx, sp);
+                        if drag.tab_target != next_tab {
+                            let prev_tab = drag.tab_target;
+                            drag.tab_target = next_tab;
+                            for (fi, _) in [prev_tab, next_tab].into_iter().flatten() {
+                                if let Some(fh) = app(|a| a.fences.get(fi).map(|f| f.hwnd as HWND)) {
+                                    if !fh.is_null() && !to_repaint.contains(&fh) {
+                                        to_repaint.push(fh);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             });
+            for fh in to_repaint {
+                repaint(fh);
+            }
             0
         }
         WM_LBUTTONUP | WM_CAPTURECHANGED => {
@@ -1483,6 +1539,15 @@ unsafe extern "system" fn fence_proc(
             }
 
             if let Some(d) = ITEM_DRAG.with(|m| m.borrow_mut().take()) {
+                if let Some((fi, _)) = d.tab_target {
+                    if fi != idx {
+                        if let Some(fh) = app(|a| a.fences.get(fi).map(|f| f.hwnd as HWND)) {
+                            if !fh.is_null() {
+                                repaint(fh);
+                            }
+                        }
+                    }
+                }
                 if is_up {
                     ReleaseCapture();
                     if d.dragging {
@@ -1494,12 +1559,16 @@ unsafe extern "system" fn fence_proc(
                         ClientToScreen(hwnd, &mut sp);
                         let paths = crate::files::selected(idx);
                         let cut = GetKeyState(VK_CONTROL as i32) >= 0;
-                        let hit = WindowFromPoint(sp);
-                        let root = GetAncestor(hit, GA_ROOT);
-                        let dest = match fence_at_screen_point(sp) {
-                            Some((other, target)) if other != idx && root == target => crate::files::target(other),
-                            None if !root.is_null() && root == desktop_host() => Some(app(|a| a.desktop.clone())),
-                            _ => None,
+                        let dest = if let Some((fi, si)) = item_tab_target(idx, sp) {
+                            crate::files::target_sheet(fi, si)
+                        } else {
+                            let hit = WindowFromPoint(sp);
+                            let root = GetAncestor(hit, GA_ROOT);
+                            match fence_at_screen_point(sp) {
+                                Some((other, target)) if other != idx && root == target => crate::files::target(other),
+                                None if !root.is_null() && root == desktop_host() => Some(app(|a| a.desktop.clone())),
+                                _ => None,
+                            }
                         };
                         if let Some(dir) = dest {
                             crate::files::transfer(hwnd, &paths, &dir, cut);
@@ -1509,6 +1578,8 @@ unsafe extern "system" fn fence_proc(
                         app(|a| a.fences[idx].sel.select_only(d.clicked_item));
                         repaint(hwnd);
                     }
+                } else if d.dragging {
+                    repaint(hwnd);
                 }
                 return 0;
             }

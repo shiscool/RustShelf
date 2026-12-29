@@ -477,6 +477,7 @@ pub unsafe fn paint_fence(
     prefs: AppPrefs,
     marquee: Option<(POINT, POINT)>,
     drop_highlight: bool,
+    tab_drop_target: Option<usize>,
 ) {
     let mut rc: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut rc);
@@ -544,6 +545,10 @@ pub unsafe fn paint_fence(
             },
             tab_rad,
         );
+        if tab_drop_target == Some(k) {
+            let tab_glow = (pal.accent & 0x00FF_FFFF) | (120 << 24);
+            surf.fill_round(tr, tab_glow, tab_rad);
+        }
         // Subtle bottom accent indicator on active tab when multiple sheets exist
         if active && fence.sheets.len() > 1 {
             let ind_w = ((tr.right - tr.left) / 2).clamp(px(14, dpi), px(28, dpi));
