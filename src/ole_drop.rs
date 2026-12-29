@@ -313,6 +313,7 @@ pub unsafe fn init_ole() {
 }
 
 pub unsafe fn shutdown_ole() {
+    crate::history::clear();
     OleUninitialize();
 }
 

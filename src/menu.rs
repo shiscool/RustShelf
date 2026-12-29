@@ -36,6 +36,9 @@ pub const CMD_SIZE_125: usize = 10;
 pub const CMD_SORT_NAME: usize = 30;
 pub const CMD_SORT_DATE: usize = 31;
 pub const CMD_SORT_SIZE: usize = 32;
+pub const CMD_SORT_TYPE: usize = 33;
+pub const CMD_SORT_ASC: usize = 34;
+pub const CMD_SORT_DESC: usize = 35;
 pub const CMD_DISSOLVE: usize = 11;
 
 const MENU_CLASS: &str = "DesktopFramesGlassMenuV20";
@@ -670,6 +673,7 @@ pub unsafe fn show_fence_menu(
     view: View,
     scale: u32,
     sort: SortBy,
+    ascending: bool,
 ) -> usize {
     ensure_class();
 
@@ -736,6 +740,10 @@ pub unsafe fn show_fence_menu(
             MenuItem::action(CMD_SORT_NAME, "\u{E8D2}", "按名称排列", sort == SortBy::Name),
             MenuItem::action(CMD_SORT_DATE, "\u{E787}", "按日期排列", sort == SortBy::Date),
             MenuItem::action(CMD_SORT_SIZE, "\u{E9D9}", "按大小排列", sort == SortBy::Size),
+            MenuItem::action(CMD_SORT_TYPE, "\u{E8A5}", "按类型排列", sort == SortBy::Type),
+            MenuItem::sep(),
+            MenuItem::action(CMD_SORT_ASC, "\u{E74A}", "升序", ascending),
+            MenuItem::action(CMD_SORT_DESC, "\u{E74B}", "降序", !ascending),
         ],
     ));
     items.push(MenuItem::sep());

@@ -31,6 +31,7 @@ pub enum SortBy {
     Name,
     Date,
     Size,
+    Type,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -89,6 +90,7 @@ pub struct Sheet {
     pub view: View,
     pub scale: u32, // 75 | 85 | 100 | 125
     pub sort: SortBy,
+    pub ascending: bool,
     pub entries: Vec<Entry>,
     pub scroll: i32,
 }
@@ -102,6 +104,7 @@ impl Sheet {
             view: View::Icons,
             scale: 100,
             sort: SortBy::Name,
+            ascending: true,
             entries: Vec::new(),
             scroll: 0,
         }
@@ -394,15 +397,23 @@ pub fn shown_name(name: &str) -> String {
     }
 }
 
-pub fn compare_entries(a: &Entry, b: &Entry, sort: SortBy) -> Ordering {
-    let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
-    let dir_first = b.dir.cmp(&a.dir);
-    let primary = match sort {
-        SortBy::Name => by_name(),
-        SortBy::Date => b.modified.cmp(&a.modified),
-        SortBy::Size => b.size.cmp(&a.size),
+pub fn compare_entries(a: &Entry, b: &Entry, sort: SortBy, ascending: bool) -> Ordering {
+    let by_name = || {
+        let x = crate::surface::wide(&a.name);
+        let y = crate::surface::wide(&b.name);
+        unsafe { windows_sys::Win32::UI::Shell::StrCmpLogicalW(x.as_ptr(), y.as_ptr()).cmp(&0) }
     };
-    dir_first.then(primary).then_with(by_name)
+    let ext = |e: &Entry| if e.dir { String::new() } else {
+        e.path.extension().unwrap_or_default().to_string_lossy().to_lowercase()
+    };
+    let primary = match sort {
+        SortBy::Name => Ordering::Equal,
+        SortBy::Type => ext(a).cmp(&ext(b)),
+        SortBy::Date => a.modified.cmp(&b.modified),
+        SortBy::Size => a.size.cmp(&b.size),
+    };
+    let order = primary.then_with(by_name).then_with(|| a.name.cmp(&b.name));
+    b.dir.cmp(&a.dir).then(if ascending { order } else { order.reverse() })
 }
 
 pub fn default_sheet_title(n: usize) -> String {
@@ -433,6 +444,7 @@ pub fn save_text(fences: &[Fence]) -> String {
                 SortBy::Name => "name",
                 SortBy::Date => "date",
                 SortBy::Size => "size",
+                SortBy::Type => "type",
             };
             let folder_s = sh
                 .folder
@@ -440,13 +452,14 @@ pub fn save_text(fences: &[Fence]) -> String {
                 .map(|p| sanitize(&p.to_string_lossy()))
                 .unwrap_or_default();
             out.push_str(&format!(
-                "sheet\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "sheet\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 sanitize(&sh.id),
                 sanitize(&sh.title),
                 view,
                 sh.scale,
                 sort,
-                folder_s
+                folder_s,
+                if sh.ascending { "asc" } else { "desc" }
             ));
         }
     }
@@ -513,6 +526,7 @@ pub fn load_text(s: &str) -> Vec<Fence> {
                     let sort = match p.get(5).copied().unwrap_or("name") {
                         "date" => SortBy::Date,
                         "size" => SortBy::Size,
+                        "type" => SortBy::Type,
                         _ => SortBy::Name,
                     };
                     let folder = p
@@ -528,6 +542,11 @@ pub fn load_text(s: &str) -> Vec<Fence> {
                         view,
                         scale,
                         sort,
+                        ascending: match p.get(7).copied() {
+                            Some("asc") => true,
+                            Some("desc") => false,
+                            _ => !matches!(sort, SortBy::Size | SortBy::Date),
+                        },
                         entries: Vec::new(),
                         scroll: 0,
                     });
@@ -562,7 +581,8 @@ mod tests {
         sh.folder = Some(PathBuf::from(r"D:\Work\Docs"));
         sh.view = View::List;
         sh.scale = 125;
-        sh.sort = SortBy::Size;
+        sh.sort = SortBy::Type;
+        sh.ascending = false;
         let f = Fence {
             sheets: vec![sh, Sheet::new("s_2".into(), "工作".into())],
             active: 1,
@@ -589,8 +609,21 @@ mod tests {
         assert_eq!(loaded[0].sheets[1].folder, None);
         assert_eq!(loaded[0].sheets[0].view, View::List);
         assert_eq!(loaded[0].sheets[0].scale, 125);
-        assert_eq!(loaded[0].sheets[0].sort, SortBy::Size);
+        assert_eq!(loaded[0].sheets[0].sort, SortBy::Type);
+        assert!(!loaded[0].sheets[0].ascending);
+        assert!(loaded[0].sheets[1].ascending);
         assert_eq!(loaded[0].sheets[1].title, "工作");
+    }
+
+    #[test]
+    fn type_sort_keeps_folders_first_and_groups_extensions_naturally() {
+        let mut entries = ["a.txt", "b2.PNG", "b10.png", "folder.txt"].map(|name| Entry {
+            path: name.into(), name: name.to_owned(), size: 0, modified: 0, dir: name.starts_with("folder")
+        });
+        entries.sort_by(|a,b| compare_entries(a,b,SortBy::Type,true));
+        assert_eq!(entries.each_ref().map(|e| e.name.as_str()), ["folder.txt", "b2.PNG", "b10.png", "a.txt"]);
+        entries.sort_by(|a,b| compare_entries(a,b,SortBy::Type,false));
+        assert_eq!(entries.each_ref().map(|e| e.name.as_str()), ["folder.txt", "a.txt", "b10.png", "b2.PNG"]);
     }
 
     #[test]

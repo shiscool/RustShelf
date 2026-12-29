@@ -168,7 +168,7 @@ pub fn notify_desktop_debounced(desktop: &Path) {
     });
 }
 
-pub fn list_entries(dir: &Path, sort: SortBy) -> Vec<Entry> {
+pub fn list_entries(dir: &Path, sort: SortBy, ascending: bool) -> Vec<Entry> {
     let mut items = Vec::new();
     if let Ok(rd) = fs::read_dir(dir) {
         for e in rd.flatten() {
@@ -195,7 +195,7 @@ pub fn list_entries(dir: &Path, sort: SortBy) -> Vec<Entry> {
             });
         }
     }
-    items.sort_by(|a, b| compare_entries(a, b, sort));
+    items.sort_by(|a, b| compare_entries(a, b, sort, ascending));
     items
 }
 

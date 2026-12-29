@@ -56,6 +56,7 @@ struct Marquee {
 
 #[derive(Default)]
 struct RenameBox {
+    file: Option<PathBuf>,
     edit: usize,
     fence_hwnd: usize,
     fence_idx: usize,
@@ -97,23 +98,23 @@ fn find_fence_index(hwnd: HWND) -> Option<usize> {
 }
 
 pub unsafe fn refresh_sheet(fence_idx: usize, sheet_idx: usize) {
-    let (dir, sort, hwnd) = app(|a| {
+    let (dir, sort, ascending, hwnd) = app(|a| {
         let Some(f) = a.fences.get(fence_idx) else {
-            return (PathBuf::new(), SortBy::Name, 0);
+            return (PathBuf::new(), SortBy::Name, true, 0);
         };
         let Some(s) = f.sheets.get(sheet_idx) else {
-            return (PathBuf::new(), SortBy::Name, 0);
+            return (PathBuf::new(), SortBy::Name, true, 0);
         };
         let dir = s
             .folder
             .clone()
             .unwrap_or_else(|| storage::sheet_dir(&a.storage_root, &s.id));
-        (dir, s.sort, f.hwnd)
+        (dir, s.sort, s.ascending, f.hwnd)
     });
     if dir.as_os_str().is_empty() {
         return;
     }
-    let entries = storage::list_entries(&dir, sort);
+    let entries = storage::list_entries(&dir, sort, ascending);
     let changed = app(|a| {
         let Some(f) = a.fences.get_mut(fence_idx) else {
             return false;
@@ -125,6 +126,7 @@ pub unsafe fn refresh_sheet(fence_idx: usize, sheet_idx: usize) {
             false
         } else {
             s.entries = entries;
+            s.scroll = s.scroll.clamp(0, max_scroll(s, f.w, f.h, f.dpi));
             if f.active == sheet_idx {
                 f.sel.clear();
             }
@@ -816,7 +818,7 @@ unsafe extern "system" fn rename_edit_proc(
     }
 }
 
-unsafe fn open_rename_box(hwnd: HWND, idx: usize, sheet_idx: usize, tab_rect: RECT) {
+unsafe fn open_rename_box(hwnd: HWND, idx: usize, sheet_idx: usize, tab_rect: RECT, file: Option<PathBuf>) {
     close_rename_box(true);
     let (title, dpi, dark) = app(|a| {
         let f = &a.fences[idx];
@@ -829,6 +831,7 @@ unsafe fn open_rename_box(hwnd: HWND, idx: usize, sheet_idx: usize, tab_rect: RE
             a.prefs.dark,
         )
     });
+    let title = file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or(title);
     let mut tl = POINT {
         x: tab_rect.left,
         y: tab_rect.top,
@@ -868,10 +871,13 @@ unsafe fn open_rename_box(hwnd: HWND, idx: usize, sheet_idx: usize, tab_rect: RE
         SendMessageW(edit, WM_SETFONT, font as usize, 1);
     }
     SetWindowSubclass(edit, Some(rename_edit_proc), 1, hwnd as usize);
-    SendMessageW(edit, 0x00B1 /* EM_SETSEL */, 0, -1);
+    let end = file.as_ref().filter(|p| !p.is_dir()).and_then(|p| p.file_stem())
+        .map_or(-1, |s| s.to_string_lossy().encode_utf16().count() as isize);
+    SendMessageW(edit, 0x00B1 /* EM_SETSEL */, 0, end);
     SetFocus(edit);
     RENAME.with(|r| {
         *r.borrow_mut() = RenameBox {
+            file,
             edit: edit as usize,
             fence_hwnd: hwnd as usize,
             fence_idx: idx,
@@ -888,12 +894,17 @@ pub unsafe fn close_rename_box(commit: bool) {
         return;
     }
     if commit {
-        let mut buf = [0u16; 128];
+        let mut buf = [0u16; 1024];
         let n = GetWindowTextW(rb.edit as HWND, buf.as_mut_ptr(), buf.len() as i32);
         let text = String::from_utf16_lossy(&buf[..n.max(0) as usize])
             .trim()
             .to_string();
-        if !text.is_empty() {
+        if let Some(path) = rb.file {
+            if !text.is_empty() {
+                ShowWindow(rb.edit as HWND, SW_HIDE);
+                crate::files::rename(rb.fence_hwnd as HWND, &path, &text);
+            }
+        } else if !text.is_empty() {
             app(|a| {
                 if let Some(f) = a.fences.get_mut(rb.fence_idx) {
                     if let Some(s) = f.sheets.get_mut(rb.sheet_idx) {
@@ -915,6 +926,17 @@ pub unsafe fn close_rename_box(commit: bool) {
     if rb.fence_hwnd != 0 && IsWindow(rb.fence_hwnd as HWND) != 0 {
         repaint(rb.fence_hwnd as HWND);
     }
+}
+
+pub unsafe fn rename_file(hwnd: HWND, idx: usize) {
+    let paths = crate::files::selected(idx);
+    let [path] = paths.as_slice() else { return };
+    let (sheet, rect) = app(|a| {
+        let f = &a.fences[idx];
+        let pad = px(PAD_DIP, f.dpi);
+        (f.active, RECT { left: pad, top: 2, right: f.w - pad, bottom: px(TITLE_H_DIP, f.dpi) - 2 })
+    });
+    open_rename_box(hwnd, idx, sheet, rect, Some(path.clone()));
 }
 
 // ---------- Window Procedure ----------
@@ -1328,7 +1350,7 @@ unsafe extern "system" fn fence_proc(
                     None
                 });
                 if let Some((sheet_idx, rect)) = tab_hit {
-                    open_rename_box(hwnd, idx, sheet_idx, rect);
+                    open_rename_box(hwnd, idx, sheet_idx, rect, None);
                 }
                 return 0;
             }
@@ -1537,8 +1559,8 @@ unsafe extern "system" fn fence_proc(
                     (paths, a.desktop.clone())
                 });
                 repaint(hwnd);
-                if let Some(first) = paths.first() {
-                    if shell_menu::show_with_release(hwnd, first, sp, true) {
+                if !paths.is_empty() {
+                    if shell_menu::show_with_release(hwnd, idx, &paths, sp, true) {
                         crate::files::transfer(hwnd, &paths, &desktop, true);
                         refresh_fence(idx);
                         repaint(hwnd);
@@ -1560,7 +1582,7 @@ unsafe extern "system" fn fence_proc(
             if had_sel {
                 repaint(hwnd);
             }
-            let (prefs, sheet_count, is_mirror, view, scale, sort) = app(|a| {
+            let (prefs, sheet_count, is_mirror, view, scale, sort, ascending) = app(|a| {
                 let f = &a.fences[idx];
                 let sh = &f.sheets[f.active];
                 (
@@ -1570,6 +1592,7 @@ unsafe extern "system" fn fence_proc(
                     sh.view,
                     sh.scale,
                     sh.sort,
+                    sh.ascending,
                 )
             });
             let cmd = menu::show_fence_menu(
@@ -1582,6 +1605,7 @@ unsafe extern "system" fn fence_proc(
                 view,
                 scale,
                 sort,
+                ascending,
             );
             match cmd {
                 menu::CMD_PASTE => crate::files::paste(hwnd, idx),
@@ -1625,15 +1649,19 @@ unsafe extern "system" fn fence_proc(
                     repaint(hwnd);
                     save_all();
                 }
-                menu::CMD_SORT_NAME | menu::CMD_SORT_DATE | menu::CMD_SORT_SIZE => {
-                    let s = match cmd {
-                        menu::CMD_SORT_DATE => SortBy::Date,
-                        menu::CMD_SORT_SIZE => SortBy::Size,
-                        _ => SortBy::Name,
-                    };
+                menu::CMD_SORT_NAME..=menu::CMD_SORT_DESC => {
                     app(|a| {
                         let f = &mut a.fences[idx];
-                        f.sheets[f.active].sort = s;
+                        let s = &mut f.sheets[f.active];
+                        match cmd {
+                            menu::CMD_SORT_DATE => s.sort = SortBy::Date,
+                            menu::CMD_SORT_SIZE => s.sort = SortBy::Size,
+                            menu::CMD_SORT_TYPE => s.sort = SortBy::Type,
+                            menu::CMD_SORT_ASC => s.ascending = true,
+                            menu::CMD_SORT_DESC => s.ascending = false,
+                            _ => s.sort = SortBy::Name,
+                        }
+                        s.scroll = 0;
                     });
                     refresh_fence(idx);
                     repaint(hwnd);
@@ -1648,6 +1676,19 @@ unsafe extern "system" fn fence_proc(
             if let Some(idx) = find_fence_index(hwnd) {
                 let vk = w as u16;
                 let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
+                if matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
+                    let shift = GetKeyState(VK_SHIFT as i32) < 0;
+                    app(|a| crate::keys::navigate(&mut a.fences[idx], vk, shift));
+                    repaint(hwnd);
+                    return 0;
+                }
+                if vk == VK_F2 || vk == VK_F5 {
+                    if l & (1 << 30) == 0 {
+                        if vk == VK_F2 { rename_file(hwnd, idx); }
+                        else { refresh_fence(idx); repaint(hwnd); }
+                    }
+                    return 0;
+                }
                 if crate::files::key(hwnd, idx, vk, ctrl, l & (1 << 30) != 0) { return 0; }
                 if vk == VK_RETURN {
                     let paths = app(|a| {

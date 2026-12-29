@@ -175,8 +175,23 @@ unsafe fn refresh() {
     fence::repaint_all();
 }
 
-// Use the Shell for collision handling, undo and cross-volume moves. Never silently
-// turn a failed move into a recursive copy followed by deleting the source.
+pub fn warn(h: HWND, text: &str) {
+    unsafe { MessageBoxW(h, wide(text).as_ptr(), wide("RustShelf").as_ptr(), MB_ICONWARNING); }
+}
+
+pub unsafe fn delete(h: HWND, paths: &[PathBuf]) { operate(h, FO_DELETE, paths, None); }
+
+pub unsafe fn rename(h: HWND, path: &Path, name: &str) {
+    if path.file_name() == Some(name.as_ref()) { return; }
+    if name.is_empty() || name.ends_with('.') || name.encode_utf16().count() > 255
+        || name.chars().any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c)) {
+        warn(h, "文件名无效，请检查特殊字符和长度。");
+        return;
+    }
+    crate::history::execute(h, &[path.to_owned()], crate::operations::Op::Rename(name));
+    refresh();
+}
+
 unsafe fn shell_operation(hwnd: HWND, op: u32, paths: &[PathBuf], dest: Option<&Path>) -> bool {
     if paths.is_empty()
         || paths.iter().any(|p| {
@@ -196,24 +211,14 @@ unsafe fn shell_operation(hwnd: HWND, op: u32, paths: &[PathBuf], dest: Option<&
             return false;
         }
     }
-    let from = path_list(paths);
-    let to = dest.map(|p| path_list(&[p.to_path_buf()]));
-    let flags = FOF_ALLOWUNDO
-        | FOF_WANTNUKEWARNING
-        | if op == FO_DELETE {
-            0
-        } else {
-            FOF_RENAMEONCOLLISION
-        };
-    let mut req = SHFILEOPSTRUCTW {
-        hwnd,
-        wFunc: op,
-        pFrom: from.as_ptr(),
-        pTo: to.as_ref().map_or(ptr::null(), |v| v.as_ptr()),
-        fFlags: flags as _,
-        ..std::mem::zeroed()
+    use crate::operations::Op;
+    let operation = match (op, dest) {
+        (FO_DELETE, None) => Op::Recycle,
+        (FO_MOVE, Some(dir)) => Op::Move(dir),
+        (FO_COPY, Some(dir)) => Op::Copy(dir),
+        _ => return false,
     };
-    SHFileOperationW(&mut req) == 0 && req.fAnyOperationsAborted == 0
+    crate::history::execute(hwnd, paths, operation)
 }
 
 unsafe fn operate(hwnd: HWND, op: u32, paths: &[PathBuf], dest: Option<&Path>) -> bool {
@@ -266,9 +271,15 @@ pub unsafe fn paste(h: HWND, idx: usize) {
 
 pub unsafe fn key(h: HWND, idx: usize, vk: u16, ctrl: bool, repeated: bool) -> bool {
     match vk {
+        0x5A | 0x59 if ctrl => {
+            if !repeated {
+                crate::history::replay(h, vk == 0x59);
+                refresh();
+            }
+        }
         VK_DELETE => {
             if !repeated {
-                operate(h, FO_DELETE, &selected(idx), None);
+                delete(h, &selected(idx));
             }
         }
         0x56 if ctrl => {
